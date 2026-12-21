@@ -1,0 +1,37 @@
+[package]
+name = "rig_audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Synchronous full-duplex JACK / PipeWire-JACK on Linux & Raspberry Pi 5 (requires libjack dev/runtime)
+jack-backend = ["dep:jack"]
+# USB MIDI footswitch control (Program Change & CC mapping for RPi 5 / Desktop)
+midi = ["dep:midir"]
+
+[dependencies]
+crossbeam = { workspace = true }
+dsp_core = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+rig_state = { workspace = true }
+rtrb = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+midir = { version = "0.10", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.9"
+jack = { version = "0.13", optional = true }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+oboe = { version = "0.6", features = ["shared-stdcxx"] }

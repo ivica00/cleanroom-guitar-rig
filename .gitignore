@@ -1,7 +1,13 @@
 /target/
 /dist/
+platforms/android/.gradle/
+platforms/android/.kotlin/
+platforms/android/app/build/
+platforms/android/app/src/main/jniLibs/
+platforms/android/local.properties
 **/*.rs.bk
 *.pdb
 *.zip
+*.apk
 .DS_Store
 Thumbs.db

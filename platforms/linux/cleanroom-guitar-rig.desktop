@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CleanRoom Guitar Rig
+Comment=Zero-latency Rust NAM A2+ Guitar Amp & LivingCab Simulator
+Exec=cleanroom-guitar-rig
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=guitar;amp;dsp;nam;audio;
+StartupWMClass=CleanRoom Guitar Rig

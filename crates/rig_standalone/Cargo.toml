@@ -1,0 +1,47 @@
+[package]
+name = "rig_standalone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "cleanroom_guitar_rig_lib"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "cleanroom-guitar-rig"
+path = "src/main.rs"
+
+[features]
+default = ["glow"]
+# OpenGL / OpenGL ES 3.0 renderer (tiny binary, rock-solid on RPi 5, Android, Linux, macOS, Win)
+glow = ["eframe/glow"]
+# Optional native Metal (macOS) / Vulkan (Linux/Android) / DX12 (Windows) renderer
+wgpu = ["eframe/wgpu"]
+# Linux & Raspberry Pi 5 PipeWire/JACK synchronous full-duplex audio
+jack-backend = ["rig_audio/jack-backend"]
+# USB MIDI footswitch support (stage preset/amp/boost switching)
+midi = ["rig_audio/midi"]
+# Embedded HTTP/JSON remote UI for headless Raspberry Pi 5 pedalboard mode
+web-remote = ["dep:tiny_http"]
+
+[dependencies]
+eframe = { workspace = true, features = ["default_fonts"] }
+egui = { workspace = true }
+log = { workspace = true }
+rig_audio = { workspace = true }
+rig_state = { workspace = true }
+rig_ui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tiny_http = { version = "0.12", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["x11", "wayland", "default_fonts"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+eframe = { workspace = true, features = ["android-game-activity", "default_fonts"] }
+jni = "0.21"
+parking_lot = { workspace = true }
+winit = "0.30"

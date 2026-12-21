@@ -1,0 +1,137 @@
+name: Build & Release (Win / macOS / Linux / RPi 5 / Android)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Windows x86_64 (Native ASIO + WASAPI Standalone EXE + VST3 + CLAP)
+  # ---------------------------------------------------------------------------
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run workspace unit tests
+        run: cargo test --workspace --release
+      - name: Build Standalone + Plugins
+        run: |
+          cargo build --release -p rig_standalone -p rig_plugin
+          New-Item -ItemType Directory -Force -Path "dist\win64\CleanRoom Guitar Rig.vst3\Contents\x86_64-win"
+          Copy-Item target\release\cleanroom-guitar-rig.exe "dist\win64\CleanRoom Guitar Rig.exe"
+          Copy-Item target\release\rig_plugin.dll "dist\win64\CleanRoom Guitar Rig.vst3\Contents\x86_64-win\CleanRoom Guitar Rig.vst3"
+          Copy-Item target\release\rig_plugin.dll "dist\win64\CleanRoom Guitar Rig.clap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-windows-x64
+          path: dist/win64
+
+  # ---------------------------------------------------------------------------
+  # 2. macOS Universal (Apple Silicon arm64 + Intel x86_64 .app + VST3 + CLAP)
+  # ---------------------------------------------------------------------------
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Run unit tests (arm64)
+        run: cargo test --workspace --release
+      - name: Build Universal .app + VST3 + CLAP
+        run: |
+          chmod +x platforms/macos/bundle_macos.sh
+          platforms/macos/bundle_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-macos-universal
+          path: dist/macos
+
+  # ---------------------------------------------------------------------------
+  # 3. Linux Desktop x86_64 (Wayland + X11, PipeWire/JACK, ALSA, MIDI, Web)
+  # ---------------------------------------------------------------------------
+  build-linux-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux audio & GUI dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libjack-jackd2-dev pkg-config \
+            libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev
+      - name: Run workspace unit tests
+        run: cargo test --workspace --release
+      - name: Build Linux x86_64 Standalone + VST3 + CLAP
+        run: |
+          chmod +x platforms/linux/build_linux.sh
+          platforms/linux/build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-linux-x86_64
+          path: dist/linux-x86_64
+
+  # ---------------------------------------------------------------------------
+  # 4. Raspberry Pi 5 (Native ARM64 Cortex-A76 NEON + PipeWire/JACK + ALSA + Web)
+  # ---------------------------------------------------------------------------
+  build-rpi5-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ARM64 audio & GLES/Wayland dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libjack-jackd2-dev pkg-config \
+            libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
+            libgles2-mesa-dev libegl1-mesa-dev libgtk-3-dev
+      - name: Run NEON DSP + UI unit tests on ARM64
+        run: cargo test --workspace --release
+      - name: Build Raspberry Pi 5 Standalone + Setup Script
+        run: |
+          chmod +x platforms/linux/build_linux.sh
+          platforms/linux/build_linux.sh
+          cp platforms/linux/rpi5-setup.sh dist/linux-aarch64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-rpi5-arm64
+          path: dist/linux-aarch64
+
+  # ---------------------------------------------------------------------------
+  # 5. Android arm64-v8a APK (Rust eframe GLES 3.0 + Oboe LowLatency + Kotlin)
+  # ---------------------------------------------------------------------------
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Install cargo-ndk & Android NDK
+        run: |
+          cargo install cargo-ndk --locked
+          sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build Android APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: |
+          chmod +x platforms/android/build_android.sh
+          platforms/android/build_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-android-arm64
+          path: platforms/android/app/build/outputs/apk/release/*.apk

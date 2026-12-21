@@ -1,88 +1,28 @@
-//! `rig_plugin`: Real-Time VST3 / CLAP / Standalone Wrapper for `dsp_core` v3.0 via `nih-plug`.
+//! `rig_plugin`: Thin Real-Time VST3 / CLAP DAW Wrapper for `dsp_core` v3.1 via `nih-plug`.
+//!
 //! Zero heap allocations in the audio callback (`assert_process_allocs` enabled!).
+//! Shares 100% of DSP (`dsp_core`), state semantics (`rig_state`), and photorealistic GUI (`rig_ui`)
+//! with the cross-platform Standalone app (`rig_standalone`), while preserving exact VST3/CLAP IDs
+//! and parameter IDs for full DAW session backward compatibility.
 
 #![allow(semicolon_in_expressions_from_non_local_macros)]
 
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-pub mod asio_host;
-pub mod skin;
-pub mod standalone_audio;
-pub mod ui;
+mod nih_bridge;
 
-use dsp_core::amp_genome::{AmpArchetype, AmpParams};
-use dsp_core::living_cab::CabPreset;
-use dsp_core::nam_a2::NamA2Quality;
-use dsp_core::prefx::PreFxMode;
+use dsp_core::amp_genome::AmpParams;
 use dsp_core::{GuitarRig, RigParams};
+use nih_bridge::NihParamBridge;
 use nih_plug::prelude::*;
-use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use nih_plug_egui::{create_egui_editor, EguiState};
+use rig_state::{AmpChoice, CabChoice, PreFxChoice, QualityChoice, UiTelemetry};
+use rig_ui::{skin, RigUiState};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 const PROCESS_BLOCK_SIZE: usize = 32;
 
-/// Lock-free audio -> UI telemetry (updated once per audio callback with `Ordering::Relaxed`).
-pub struct UiTelemetry {
-    pub hum_active: AtomicBool,
-    pub gate_open: AtomicBool,
-    pub calibrating: AtomicBool,
-    pub calib_request: AtomicBool,
-    pub hum_grid_hz: AtomicU32,
-    pub in_peak_bits: AtomicU32,
-    pub out_peak_bits: AtomicU32,
-    pub latency_samples: AtomicU32,
-    pub sample_rate_bits: AtomicU32,
-    pub calib_gain_bits: AtomicU32,
-    pub calib_floor_bits: AtomicU32,
-}
-
-impl Default for UiTelemetry {
-    fn default() -> Self {
-        Self {
-            hum_active: AtomicBool::new(false),
-            gate_open: AtomicBool::new(true),
-            calibrating: AtomicBool::new(false),
-            calib_request: AtomicBool::new(false),
-            hum_grid_hz: AtomicU32::new(0),
-            in_peak_bits: AtomicU32::new(0.0_f32.to_bits()),
-            out_peak_bits: AtomicU32::new(0.0_f32.to_bits()),
-            latency_samples: AtomicU32::new(0),
-            sample_rate_bits: AtomicU32::new(48000.0_f32.to_bits()),
-            calib_gain_bits: AtomicU32::new(0.0_f32.to_bits()),
-            calib_floor_bits: AtomicU32::new((-72.0_f32).to_bits()),
-        }
-    }
-}
-
-impl UiTelemetry {
-    #[inline]
-    pub fn in_peak(&self) -> f32 {
-        f32::from_bits(self.in_peak_bits.load(Ordering::Relaxed))
-    }
-
-    #[inline]
-    pub fn out_peak(&self) -> f32 {
-        f32::from_bits(self.out_peak_bits.load(Ordering::Relaxed))
-    }
-
-    #[inline]
-    pub fn sample_rate(&self) -> f32 {
-        f32::from_bits(self.sample_rate_bits.load(Ordering::Relaxed)).max(1.0)
-    }
-
-    #[inline]
-    pub fn calib_gain_db(&self) -> f32 {
-        f32::from_bits(self.calib_gain_bits.load(Ordering::Relaxed))
-    }
-
-    #[inline]
-    pub fn calib_floor_dbfs(&self) -> f32 {
-        f32::from_bits(self.calib_floor_bits.load(Ordering::Relaxed))
-    }
-}
-
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum AmpChoice {
+pub enum NihAmpChoice {
     #[id = "clean"]
     #[name = "Clean (Fender)"]
     Clean,
@@ -97,8 +37,30 @@ pub enum AmpChoice {
     Lead,
 }
 
+impl From<NihAmpChoice> for AmpChoice {
+    fn from(v: NihAmpChoice) -> Self {
+        match v {
+            NihAmpChoice::Clean => Self::Clean,
+            NihAmpChoice::Crunch => Self::Crunch,
+            NihAmpChoice::Rhythm => Self::Rhythm,
+            NihAmpChoice::Lead => Self::Lead,
+        }
+    }
+}
+
+impl From<AmpChoice> for NihAmpChoice {
+    fn from(v: AmpChoice) -> Self {
+        match v {
+            AmpChoice::Clean => Self::Clean,
+            AmpChoice::Crunch => Self::Crunch,
+            AmpChoice::Rhythm => Self::Rhythm,
+            AmpChoice::Lead => Self::Lead,
+        }
+    }
+}
+
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum QualityChoice {
+pub enum NihQualityChoice {
     #[id = "full"]
     #[name = "A2-Full"]
     Full,
@@ -107,8 +69,26 @@ pub enum QualityChoice {
     Lite,
 }
 
+impl From<NihQualityChoice> for QualityChoice {
+    fn from(v: NihQualityChoice) -> Self {
+        match v {
+            NihQualityChoice::Full => Self::Full,
+            NihQualityChoice::Lite => Self::Lite,
+        }
+    }
+}
+
+impl From<QualityChoice> for NihQualityChoice {
+    fn from(v: QualityChoice) -> Self {
+        match v {
+            QualityChoice::Full => Self::Full,
+            QualityChoice::Lite => Self::Lite,
+        }
+    }
+}
+
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum PreFxChoice {
+pub enum NihPreFxChoice {
     #[id = "off"]
     #[name = "Off"]
     Off,
@@ -120,14 +100,52 @@ pub enum PreFxChoice {
     TightBoost,
 }
 
+impl From<NihPreFxChoice> for PreFxChoice {
+    fn from(v: NihPreFxChoice) -> Self {
+        match v {
+            NihPreFxChoice::Off => Self::Off,
+            NihPreFxChoice::TsOverdrive => Self::TsOverdrive,
+            NihPreFxChoice::TightBoost => Self::TightBoost,
+        }
+    }
+}
+
+impl From<PreFxChoice> for NihPreFxChoice {
+    fn from(v: PreFxChoice) -> Self {
+        match v {
+            PreFxChoice::Off => Self::Off,
+            PreFxChoice::TsOverdrive => Self::TsOverdrive,
+            PreFxChoice::TightBoost => Self::TightBoost,
+        }
+    }
+}
+
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum CabChoice {
+pub enum NihCabChoice {
     #[id = "rhythm_4x12"]
     #[name = "Modern 4x12"]
     Modern4x12,
     #[id = "clean_2x12"]
     #[name = "Open 2x12"]
     Open2x12,
+}
+
+impl From<NihCabChoice> for CabChoice {
+    fn from(v: NihCabChoice) -> Self {
+        match v {
+            NihCabChoice::Modern4x12 => Self::Modern4x12,
+            NihCabChoice::Open2x12 => Self::Open2x12,
+        }
+    }
+}
+
+impl From<CabChoice> for NihCabChoice {
+    fn from(v: CabChoice) -> Self {
+        match v {
+            CabChoice::Modern4x12 => Self::Modern4x12,
+            CabChoice::Open2x12 => Self::Open2x12,
+        }
+    }
 }
 
 #[derive(Params)]
@@ -154,16 +172,16 @@ pub struct RigPluginParams {
     pub semitones: IntParam,
 
     #[id = "prefx_mode"]
-    pub prefx_mode: EnumParam<PreFxChoice>,
+    pub prefx_mode: EnumParam<NihPreFxChoice>,
 
     #[id = "prefx_drive"]
     pub prefx_drive: FloatParam,
 
     #[id = "amp_type"]
-    pub amp_type: EnumParam<AmpChoice>,
+    pub amp_type: EnumParam<NihAmpChoice>,
 
     #[id = "amp_quality"]
-    pub amp_quality: EnumParam<QualityChoice>,
+    pub amp_quality: EnumParam<NihQualityChoice>,
 
     #[id = "gain"]
     pub gain: FloatParam,
@@ -196,7 +214,7 @@ pub struct RigPluginParams {
     pub output: FloatParam,
 
     #[id = "cab_preset"]
-    pub cab_preset: EnumParam<CabChoice>,
+    pub cab_preset: EnumParam<NihCabChoice>,
 
     #[id = "cab_bypass"]
     pub cab_bypass: BoolParam,
@@ -219,19 +237,17 @@ impl Default for RigPluginParams {
                 skin::WINDOW_HEIGHT as u32,
             ),
 
-            // Tier 3: Discrete / Stepped controls
             bypass: BoolParam::new("Bypass", false).make_bypass(),
             pickup_calib: BoolParam::new("1-Click Pickup Calib", false),
             auto_hum: BoolParam::new("Auto-Hum (50/60Hz)", false),
             semitones: IntParam::new("Transpose", 0, IntRange::Linear { min: -12, max: 12 })
                 .with_unit(" st"),
-            prefx_mode: EnumParam::new("Pre-FX", PreFxChoice::Off),
-            amp_type: EnumParam::new("Amp Model", AmpChoice::Rhythm),
-            amp_quality: EnumParam::new("Amp Quality", QualityChoice::Full),
-            cab_preset: EnumParam::new("Cabinet", CabChoice::Modern4x12),
+            prefx_mode: EnumParam::new("Pre-FX", NihPreFxChoice::Off),
+            amp_type: EnumParam::new("Amp Model", NihAmpChoice::Rhythm),
+            amp_quality: EnumParam::new("Amp Quality", NihQualityChoice::Full),
+            cab_preset: EnumParam::new("Cabinet", NihCabChoice::Modern4x12),
             cab_bypass: BoolParam::new("Cab Bypass", false),
 
-            // Tier 1: Fast 5 ms linear smoother (gain / drive / level parameters)
             input_gain_db: FloatParam::new(
                 "Input Gain",
                 0.0,
@@ -256,7 +272,6 @@ impl Default for RigPluginParams {
             output: FloatParam::new("Output", 0.864, FloatRange::Linear { min: 0.0, max: 1.2 })
                 .with_smoother(SmoothingStyle::Linear(5.0)),
 
-            // Tier 2: Smooth 15 ms linear smoother (tone stack / dynamics / cab / room)
             gate_amount: FloatParam::new(
                 "Noise Gate",
                 0.35,
@@ -316,11 +331,7 @@ pub struct GuitarRigPlugin {
     peak_decay_per_block: f32,
 }
 
-/// Construct `GuitarRig` directly on the heap via a dedicated 4 MiB builder stack so hosts
-/// (and Windows standalone `exe` with a 1 MiB default main-thread stack) never overflow while
-/// initializing embedded NAM A2+ weight tables and 8192-sample LivingCab NUPC state.
-/// Only ever invoked during non-realtime `Default::default()` and `Plugin::initialize()`.
-pub(crate) fn build_rig_boxed(sample_rate: f32) -> Box<GuitarRig> {
+fn build_rig_boxed(sample_rate: f32) -> Box<GuitarRig> {
     std::thread::Builder::new()
         .name("rig-dsp-init".to_owned())
         .stack_size(4 * 1024 * 1024)
@@ -385,7 +396,21 @@ impl Plugin for GuitarRigPlugin {
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        ui::create_editor(self.params.clone(), self.telemetry.clone(), None)
+        let params = self.params.clone();
+        let telemetry = self.telemetry.clone();
+        let egui_state = params.editor_state.clone();
+        create_egui_editor(
+            egui_state,
+            RigUiState::default(),
+            |egui_ctx, _state| {
+                rig_ui::apply_dark_studio_theme(egui_ctx);
+            },
+            move |egui_ctx, setter, state| {
+                egui_ctx.request_repaint();
+                let bridge = NihParamBridge::new(&params, setter);
+                let _ = rig_ui::draw_rig_ui(egui_ctx, state, &bridge, &telemetry, None);
+            },
+        )
     }
 
     fn initialize(
@@ -435,25 +460,10 @@ impl Plugin for GuitarRigPlugin {
         let cab_bypass = self.params.cab_bypass.value();
         let st = self.params.semitones.value() as f32;
 
-        let arch = match self.params.amp_type.value() {
-            AmpChoice::Clean => AmpArchetype::Clean,
-            AmpChoice::Crunch => AmpArchetype::Crunch,
-            AmpChoice::Rhythm => AmpArchetype::Rhythm,
-            AmpChoice::Lead => AmpArchetype::Lead,
-        };
-        let amp_quality = match self.params.amp_quality.value() {
-            QualityChoice::Full => NamA2Quality::Full,
-            QualityChoice::Lite => NamA2Quality::Lite,
-        };
-        let prefx_mode = match self.params.prefx_mode.value() {
-            PreFxChoice::Off => PreFxMode::Off,
-            PreFxChoice::TsOverdrive => PreFxMode::TsOverdrive,
-            PreFxChoice::TightBoost => PreFxMode::TightBoost,
-        };
-        let cab_preset = match self.params.cab_preset.value() {
-            CabChoice::Modern4x12 => CabPreset::ModernRhythm4x12,
-            CabChoice::Open2x12 => CabPreset::CleanOpen2x12,
-        };
+        let arch = AmpChoice::from(self.params.amp_type.value()).to_dsp();
+        let amp_quality = QualityChoice::from(self.params.amp_quality.value()).to_dsp();
+        let prefx_mode = PreFxChoice::from(self.params.prefx_mode.value()).to_dsp();
+        let cab_preset = CabChoice::from(self.params.cab_preset.value()).to_dsp();
 
         let mut in_mono = [0.0_f32; PROCESS_BLOCK_SIZE];
         let mut out_l = [0.0_f32; PROCESS_BLOCK_SIZE];
@@ -467,7 +477,6 @@ impl Plugin for GuitarRigPlugin {
             }
             let step = n as u32;
 
-            // Advance 3-tier smoothers once per 32-sample sub-block (0.67 ms @ 48 kHz)
             let input_gain_raw = self.params.input_gain_db.smoothed.next_step(step);
             let prefx_drive = self.params.prefx_drive.smoothed.next_step(step);
             let gain = self.params.gain.smoothed.next_step(step);
@@ -521,7 +530,6 @@ impl Plugin for GuitarRigPlugin {
             };
             self.rig.update_params(p);
 
-            // Dynamic PDC latency reporting (0 smp @ 0 st, 244 smp @ shifted)
             let lat = self.rig.latency_samples();
             if lat != self.last_reported_latency {
                 self.last_reported_latency = lat;
@@ -564,7 +572,6 @@ impl Plugin for GuitarRigPlugin {
             self.out_peak_env = blk_out_peak.max(self.out_peak_env * self.peak_decay_per_block);
         }
 
-        // Publish lock-free UI telemetry once per callback
         self.telemetry
             .hum_active
             .store(self.rig.hum_is_active(), Ordering::Relaxed);
@@ -601,7 +608,7 @@ impl Plugin for GuitarRigPlugin {
 impl ClapPlugin for GuitarRigPlugin {
     const CLAP_ID: &'static str = "com.cleanroom-dsp.guitar-rig";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("Zero-latency Slimmable Parametric NAM A2+ Guitar Rig v3.0");
+        Some("Zero-latency Slimmable Parametric NAM A2+ Guitar Rig v3.1");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[
@@ -627,7 +634,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_audio_io_layouts_and_telemetry_defaults() {
+    fn test_audio_io_layouts_and_plugin_stack_size() {
         assert_eq!(
             GuitarRigPlugin::AUDIO_IO_LAYOUTS[0].main_input_channels,
             NonZeroU32::new(2)
@@ -649,8 +656,7 @@ mod tests {
         assert_eq!(plugin.telemetry.latency_samples.load(Ordering::Relaxed), 0);
         assert!(plugin.telemetry.gate_open.load(Ordering::Relaxed));
         assert!(!plugin.telemetry.hum_active.load(Ordering::Relaxed));
-
-        // Ensure GuitarRigPlugin stays tiny on the stack (safe for Windows 1 MiB main thread)
+        assert_eq!(plugin.params.editor_state.size(), (1120, 680));
         assert!(
             std::mem::size_of::<GuitarRigPlugin>() < 256,
             "GuitarRigPlugin stack size too large: {} bytes",

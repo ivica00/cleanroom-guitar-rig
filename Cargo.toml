@@ -1,9 +1,40 @@
 [workspace]
 members = [
     "crates/dsp_core",
+    "crates/rig_state",
+    "crates/rig_ui",
+    "crates/rig_audio",
     "crates/rig_plugin",
+    "crates/rig_standalone",
 ]
 resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["CleanRoom DSP"]
+
+[workspace.dependencies]
+dsp_core = { path = "crates/dsp_core" }
+rig_state = { path = "crates/rig_state" }
+rig_ui = { path = "crates/rig_ui" }
+rig_audio = { path = "crates/rig_audio" }
+
+cpal = "0.15"
+crossbeam = "0.8"
+egui = "0.31.1"
+eframe = { version = "0.31.1", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+parking_lot = "0.12"
+pulp = "0.21"
+realfft = "3.4"
+rtrb = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+log = "0.4"
 
 [profile.release]
 opt-level = 3
