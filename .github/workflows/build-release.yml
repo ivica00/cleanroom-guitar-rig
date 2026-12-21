@@ -1,115 +1,315 @@
-name: Build & Release (Win / macOS / Linux / RPi 5 / Android)
+name: Build & Publish Release (Win / macOS / Linux / RPi 5 / Android / VST3)
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v3.1.0). Required only when publishing a GitHub Release."
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: "Create/update a GitHub Release with all platform packages and VST3 plugins"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Windows x86_64 (Native ASIO + WASAPI Standalone EXE + VST3 + CLAP)
+  # 0. Compute version tag & whether to publish a GitHub Release
+  # ---------------------------------------------------------------------------
+  meta:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      tag: ${{ steps.info.outputs.tag }}
+      should_release: ${{ steps.info.outputs.should_release }}
+      prerelease: ${{ steps.info.outputs.prerelease }}
+    steps:
+      - id: info
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_RELEASE="true"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            INPUT_TAG="${{ inputs.release_tag }}"
+            PUBLISH="${{ inputs.publish_release }}"
+            PRERELEASE="${{ inputs.prerelease }}"
+            if [[ -n "$INPUT_TAG" ]]; then
+              TAG="$INPUT_TAG"
+            else
+              TAG="dev-${GITHUB_SHA::7}"
+            fi
+            if [[ "$PUBLISH" == "true" && -n "$INPUT_TAG" ]]; then
+              SHOULD_RELEASE="true"
+            else
+              SHOULD_RELEASE="false"
+            fi
+          else
+            TAG="dev-${GITHUB_SHA::7}"
+            SHOULD_RELEASE="false"
+            PRERELEASE="false"
+          fi
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "should_release=$SHOULD_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$TAG should_release=$SHOULD_RELEASE prerelease=$PRERELEASE"
+
+  # ---------------------------------------------------------------------------
+  # 1. Windows x86_64 (Standalone ASIO/WASAPI EXE + VST3 + CLAP)
   # ---------------------------------------------------------------------------
   build-windows:
+    name: Windows x64 (Standalone + VST3 + CLAP)
+    needs: meta
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Run workspace unit tests
         run: cargo test --workspace --release
-      - name: Build Standalone + Plugins
+      - name: Build Standalone + VST3/CLAP
+        run: cargo build --release -p rig_standalone -p rig_plugin
+      - name: Package Windows Release & VST3 archives
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          cargo build --release -p rig_standalone -p rig_plugin
-          New-Item -ItemType Directory -Force -Path "dist\win64\CleanRoom Guitar Rig.vst3\Contents\x86_64-win"
-          Copy-Item target\release\cleanroom-guitar-rig.exe "dist\win64\CleanRoom Guitar Rig.exe"
-          Copy-Item target\release\rig_plugin.dll "dist\win64\CleanRoom Guitar Rig.vst3\Contents\x86_64-win\CleanRoom Guitar Rig.vst3"
-          Copy-Item target\release\rig_plugin.dll "dist\win64\CleanRoom Guitar Rig.clap"
+          $fullDir = "dist\pkg-win-full"
+          $vst3Dir = "dist\pkg-win-vst3"
+          $outDir  = "dist\release-win"
+          New-Item -ItemType Directory -Force -Path "$fullDir\CleanRoom Guitar Rig.vst3\Contents\x86_64-win" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$vst3Dir\CleanRoom Guitar Rig.vst3\Contents\x86_64-win" | Out-Null
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          Copy-Item "target\release\cleanroom-guitar-rig.exe" "$fullDir\CleanRoom Guitar Rig.exe"
+          Copy-Item "target\release\rig_plugin.dll" "$fullDir\CleanRoom Guitar Rig.vst3\Contents\x86_64-win\CleanRoom Guitar Rig.vst3"
+          Copy-Item "target\release\rig_plugin.dll" "$fullDir\CleanRoom Guitar Rig.clap"
+          Copy-Item "target\release\rig_plugin.dll" "$vst3Dir\CleanRoom Guitar Rig.vst3\Contents\x86_64-win\CleanRoom Guitar Rig.vst3"
+
+          @"
+          CleanRoom Guitar Rig $env:VERSION (Windows x64)
+          ==============================================
+
+          1. Standalone Application
+             - Run: CleanRoom Guitar Rig.exe
+             - Native 64-bit ASIO + WASAPI fallback.
+             - Settings saved to %APPDATA%\CleanRoomGuitarRig\standalone_audio.json
+
+          2. VST3 Plugin (DAW)
+             - Copy the entire "CleanRoom Guitar Rig.vst3" folder to:
+                 C:\Program Files\Common Files\VST3\
+             - Rescan plugins in your DAW.
+
+          3. CLAP Plugin (DAW)
+             - Copy "CleanRoom Guitar Rig.clap" to:
+                 C:\Program Files\Common Files\CLAP\
+          "@ | Set-Content -Encoding UTF8 "$fullDir\INSTALL.txt"
+
+          @"
+          CleanRoom Guitar Rig $env:VERSION — VST3 Plugin (Windows x64)
+          =============================================================
+          Copy the entire "CleanRoom Guitar Rig.vst3" folder into:
+            C:\Program Files\Common Files\VST3\
+          Then rescan plugins in your DAW.
+          "@ | Set-Content -Encoding UTF8 "$vst3Dir\INSTALL.txt"
+
+          Compress-Archive -Path "$fullDir\*" -DestinationPath "$outDir\CleanRoom-Guitar-Rig-$env:VERSION-windows-x64.zip" -Force
+          Compress-Archive -Path "$vst3Dir\*" -DestinationPath "$outDir\CleanRoom-Guitar-Rig-$env:VERSION-VST3-windows-x64.zip" -Force
+          Get-ChildItem $outDir | Format-Table Name, Length -AutoSize
       - uses: actions/upload-artifact@v4
         with:
-          name: cleanroom-guitar-rig-windows-x64
-          path: dist/win64
+          name: release-windows-x64
+          path: dist/release-win/*.zip
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # 2. macOS Universal (Apple Silicon arm64 + Intel x86_64 .app + VST3 + CLAP)
   # ---------------------------------------------------------------------------
   build-macos:
+    name: macOS Universal (Standalone .app + VST3 + CLAP)
+    needs: meta
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
       - name: Run unit tests (arm64)
         run: cargo test --workspace --release
       - name: Build Universal .app + VST3 + CLAP
+        env:
+          APP_VERSION: ${{ needs.meta.outputs.version }}
         run: |
           chmod +x platforms/macos/bundle_macos.sh
           platforms/macos/bundle_macos.sh
+      - name: Package macOS Release & VST3 archives
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist/release-macos dist/pkg-macos-vst3
+          cat > dist/macos/INSTALL.txt <<EOF
+          CleanRoom Guitar Rig ${VERSION} (macOS Universal: Apple Silicon + Intel)
+          ========================================================================
+
+          1. Standalone App:
+             Move "CleanRoom Guitar Rig.app" to /Applications.
+
+          2. VST3 Plugin:
+             Copy "CleanRoom Guitar Rig.vst3" to:
+               ~/Library/Audio/Plug-Ins/VST3/  (or /Library/Audio/Plug-Ins/VST3/)
+
+          3. CLAP Plugin:
+             Copy "CleanRoom Guitar Rig.clap" to:
+               ~/Library/Audio/Plug-Ins/CLAP/  (or /Library/Audio/Plug-Ins/CLAP/)
+
+          Note (ad-hoc signed build): If macOS Gatekeeper warns on first launch, run:
+            xattr -dr com.apple.quarantine "/Applications/CleanRoom Guitar Rig.app"
+            xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"CleanRoom Guitar Rig.vst3"
+          EOF
+
+          cp -R "dist/macos/CleanRoom Guitar Rig.vst3" dist/pkg-macos-vst3/
+          cp dist/macos/INSTALL.txt dist/pkg-macos-vst3/INSTALL.txt
+
+          ditto -c -k --sequesterRsrc dist/macos "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.zip"
+          ditto -c -k --sequesterRsrc dist/pkg-macos-vst3 "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-VST3-macos-universal.zip"
+          ls -lh dist/release-macos/
       - uses: actions/upload-artifact@v4
         with:
-          name: cleanroom-guitar-rig-macos-universal
-          path: dist/macos
+          name: release-macos-universal
+          path: dist/release-macos/*.zip
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 3. Linux Desktop x86_64 (Wayland + X11, PipeWire/JACK, ALSA, MIDI, Web)
+  # 3. Linux Desktop x86_64 (Standalone + VST3 + CLAP, PipeWire/JACK, ALSA, MIDI, Web)
   # ---------------------------------------------------------------------------
   build-linux-x64:
+    name: Linux x86_64 (Standalone + VST3 + CLAP)
+    needs: meta
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install Linux audio & GUI dev libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libasound2-dev libjack-jackd2-dev pkg-config \
-            libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev
+            libx11-dev libxcb1-dev libxcb-icccm4-dev libxkbcommon-dev \
+            libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
+            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev libgtk-3-dev
       - name: Run workspace unit tests
         run: cargo test --workspace --release
       - name: Build Linux x86_64 Standalone + VST3 + CLAP
         run: |
           chmod +x platforms/linux/build_linux.sh
           platforms/linux/build_linux.sh
+      - name: Package Linux Release & VST3 archives
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist/release-linux dist/pkg-linux-vst3
+          cat > dist/linux-x86_64/INSTALL.txt <<EOF
+          CleanRoom Guitar Rig ${VERSION} (Linux x86_64)
+          ==============================================
+
+          1. Standalone App:
+             ./cleanroom-guitar-rig
+             Supports PipeWire/JACK, Direct ALSA (hw:), USB MIDI footswitch,
+             --fullscreen/--kiosk, --headless, and --web-port 8080.
+
+          2. VST3 Plugin:
+             Copy "CleanRoom Guitar Rig.vst3" to ~/.vst3/
+
+          3. CLAP Plugin:
+             Copy "CleanRoom Guitar Rig.clap" to ~/.clap/
+          EOF
+
+          cp -R "dist/linux-x86_64/CleanRoom Guitar Rig.vst3" dist/pkg-linux-vst3/
+          cp dist/linux-x86_64/INSTALL.txt dist/pkg-linux-vst3/INSTALL.txt
+
+          tar -C dist/linux-x86_64 -czf "dist/release-linux/CleanRoom-Guitar-Rig-${VERSION}-linux-x86_64.tar.gz" .
+          tar -C dist/pkg-linux-vst3 -czf "dist/release-linux/CleanRoom-Guitar-Rig-${VERSION}-VST3-linux-x86_64.tar.gz" .
+          ls -lh dist/release-linux/
       - uses: actions/upload-artifact@v4
         with:
-          name: cleanroom-guitar-rig-linux-x86_64
-          path: dist/linux-x86_64
+          name: release-linux-x64
+          path: dist/release-linux/*.tar.gz
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 4. Raspberry Pi 5 (Native ARM64 Cortex-A76 NEON + PipeWire/JACK + ALSA + Web)
+  # 4. Raspberry Pi 5 / Linux ARM64 (Cortex-A76 NEON + PipeWire/JACK + ALSA + Web)
   # ---------------------------------------------------------------------------
   build-rpi5-arm64:
+    name: Linux ARM64 / Raspberry Pi 5 (Standalone + VST3 + CLAP)
+    needs: meta
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install ARM64 audio & GLES/Wayland dev libraries
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ARM64 audio & GUI dev libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libasound2-dev libjack-jackd2-dev pkg-config \
-            libx11-dev libxcb1-dev libxkbcommon-dev libwayland-dev \
-            libgles2-mesa-dev libegl1-mesa-dev libgtk-3-dev
+            libx11-dev libxcb1-dev libxcb-icccm4-dev libxkbcommon-dev \
+            libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
+            libwayland-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libgtk-3-dev
       - name: Run NEON DSP + UI unit tests on ARM64
         run: cargo test --workspace --release
-      - name: Build Raspberry Pi 5 Standalone + Setup Script
+      - name: Build Raspberry Pi 5 Standalone + VST3 + CLAP + Setup Script
         run: |
           chmod +x platforms/linux/build_linux.sh
           platforms/linux/build_linux.sh
           cp platforms/linux/rpi5-setup.sh dist/linux-aarch64/
+      - name: Package ARM64 / RPi 5 archive
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist/release-rpi5
+          tar -C dist/linux-aarch64 -czf "dist/release-rpi5/CleanRoom-Guitar-Rig-${VERSION}-linux-arm64-rpi5.tar.gz" .
+          ls -lh dist/release-rpi5/
       - uses: actions/upload-artifact@v4
         with:
-          name: cleanroom-guitar-rig-rpi5-arm64
-          path: dist/linux-aarch64
+          name: release-rpi5-arm64
+          path: dist/release-rpi5/*.tar.gz
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # 5. Android arm64-v8a APK (Rust eframe GLES 3.0 + Oboe LowLatency + Kotlin)
+  # 5. Android APK (arm64-v8a + x86_64, 16 KB ELF aligned, Oboe LowLatency)
   # ---------------------------------------------------------------------------
   build-android:
+    name: Android APK (arm64-v8a + x86_64)
+    needs: meta
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -118,20 +318,109 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
-      - name: Install cargo-ndk & Android NDK
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-ndk & Android NDK 27
         run: |
           cargo install cargo-ndk --locked
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+      - name: Decode optional production Android keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Configured production Android release keystore."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set -> signing release APK with debug keystore."
+          fi
       - name: Build Android APK
         env:
+          APP_VERSION: ${{ needs.meta.outputs.version }}
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x platforms/android/build_android.sh
           platforms/android/build_android.sh
+      - name: Verify APK signature and package for Release
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          mkdir -p dist/release-android
+          APK_OUT="dist/release-android/CleanRoom-Guitar-Rig-${VERSION}-android.apk"
+          cp -f dist/CleanRoom-Guitar-Rig-android.apk "$APK_OUT"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK_OUT"
+          ls -lh "$APK_OUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: cleanroom-guitar-rig-android-arm64
-          path: platforms/android/app/build/outputs/apk/release/*.apk
+          name: release-android
+          path: dist/release-android/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 6. Assemble Checksums & Publish GitHub Release
+  # ---------------------------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    needs:
+      - meta
+      - build-windows
+      - build-macos
+      - build-linux-x64
+      - build-rpi5-arm64
+      - build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Upload combined release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleanroom-guitar-rig-${{ needs.meta.outputs.version }}-all-platforms
+          path: release-assets/*
+      - name: Create & Publish GitHub Release
+        if: ${{ needs.meta.outputs.should_release == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: CleanRoom Guitar Rig ${{ needs.meta.outputs.tag }}
+          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body: |
+            ## CleanRoom Guitar Rig ${{ needs.meta.outputs.tag }}
+
+            Cross-platform zero-allocation Rust guitar amp & studio DSP rig (**Slimmable Parametric NAM A2+**, **Polyphonic Pitch Transpose**, **Zero-Latency Living Cab**).
+
+            ### Downloads
+
+            | Platform | Full Package (Standalone + VST3 + CLAP) | Dedicated VST3 Plugin |
+            |---|---|---|
+            | **Windows x64** (ASIO + WASAPI) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-windows-x64.zip` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-windows-x64.zip` |
+            | **macOS Universal** (Apple Silicon + Intel) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-macos-universal.zip` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-macos-universal.zip` |
+            | **Linux x86_64** (PipeWire/JACK + ALSA) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-linux-x86_64.tar.gz` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-linux-x86_64.tar.gz` |
+            | **Raspberry Pi 5 / Linux ARM64** | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-linux-arm64-rpi5.tar.gz` | *(included inside archive)* |
+            | **Android** (arm64-v8a + x86_64, 16 KB aligned) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-android.apk` | — |
+
+            Checksums for all artifacts are provided in `SHA256SUMS.txt`.
+          files: |
+            release-assets/*
