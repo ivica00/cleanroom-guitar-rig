@@ -163,7 +163,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - name: Run unit tests (arm64)
-        run: cargo test --workspace --release
+        run: cargo test --workspace --release --target aarch64-apple-darwin
       - name: Build Universal .app + VST3 + CLAP
         env:
           APP_VERSION: ${{ needs.meta.outputs.version }}
@@ -200,11 +200,18 @@ jobs:
 
           ditto -c -k --sequesterRsrc dist/macos "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.zip"
           ditto -c -k --sequesterRsrc dist/pkg-macos-vst3 "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-VST3-macos-universal.zip"
+          mkdir -p dist/dmg-root
+          ditto "dist/macos/CleanRoom Guitar Rig.app" "dist/dmg-root/CleanRoom Guitar Rig.app"
+          ln -s /Applications dist/dmg-root/Applications
           hdiutil create \
             -volname "CleanRoom Guitar Rig ${VERSION}" \
-            -srcfolder "dist/macos/CleanRoom Guitar Rig.app" \
+            -srcfolder dist/dmg-root \
             -ov -format UDZO \
             "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.dmg"
+          hdiutil verify "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.dmg"
+          lipo -verify_arch arm64 x86_64 "dist/macos/CleanRoom Guitar Rig.app/Contents/MacOS/cleanroom-guitar-rig"
+          lipo -verify_arch arm64 x86_64 "dist/macos/CleanRoom Guitar Rig.vst3/Contents/MacOS/CleanRoom Guitar Rig"
+          codesign --verify --deep --strict "dist/macos/CleanRoom Guitar Rig.app"
           ls -lh dist/release-macos/
       - uses: actions/upload-artifact@v4
         with:

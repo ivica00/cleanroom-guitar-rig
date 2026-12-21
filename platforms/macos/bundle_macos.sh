@@ -34,6 +34,10 @@ lipo -create \
   "$RUST_RIG_DIR/target/x86_64-apple-darwin/release/cleanroom-guitar-rig" \
   -output "$APP_BUNDLE/Contents/MacOS/cleanroom-guitar-rig"
 chmod +x "$APP_BUNDLE/Contents/MacOS/cleanroom-guitar-rig"
+if ! lipo -verify_arch arm64 x86_64 "$APP_BUNDLE/Contents/MacOS/cleanroom-guitar-rig"; then
+  echo "ERROR: standalone app is not a universal arm64/x86_64 binary" >&2
+  exit 1
+fi
 
 # Ad-hoc sign with audio-input entitlement (replace '-' with Developer ID for notarization)
 codesign --force --deep --sign - --entitlements "$SCRIPT_DIR/entitlements.plist" "$APP_BUNDLE"
@@ -47,6 +51,10 @@ lipo -create \
   "$RUST_RIG_DIR/target/aarch64-apple-darwin/release/librig_plugin.dylib" \
   "$RUST_RIG_DIR/target/x86_64-apple-darwin/release/librig_plugin.dylib" \
   -output "$VST3_BUNDLE/Contents/MacOS/CleanRoom Guitar Rig"
+if ! lipo -verify_arch arm64 x86_64 "$VST3_BUNDLE/Contents/MacOS/CleanRoom Guitar Rig"; then
+  echo "ERROR: VST3 is not a universal arm64/x86_64 binary" >&2
+  exit 1
+fi
 chmod +x "$VST3_BUNDLE/Contents/MacOS/CleanRoom Guitar Rig"
 
 cp "$VST3_BUNDLE/Contents/MacOS/CleanRoom Guitar Rig" "$CLAP_BUNDLE/Contents/MacOS/CleanRoom Guitar Rig"
