@@ -200,11 +200,16 @@ jobs:
 
           ditto -c -k --sequesterRsrc dist/macos "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.zip"
           ditto -c -k --sequesterRsrc dist/pkg-macos-vst3 "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-VST3-macos-universal.zip"
+          hdiutil create \
+            -volname "CleanRoom Guitar Rig ${VERSION}" \
+            -srcfolder "dist/macos/CleanRoom Guitar Rig.app" \
+            -ov -format UDZO \
+            "dist/release-macos/CleanRoom-Guitar-Rig-${VERSION}-macos-universal.dmg"
           ls -lh dist/release-macos/
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos-universal
-          path: dist/release-macos/*.zip
+          path: dist/release-macos/*
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
@@ -426,7 +431,7 @@ jobs:
             | Platform | Full Package (Standalone + VST3 + CLAP) | Dedicated VST3 Plugin |
             |---|---|---|
             | **Windows x64** (ASIO + WASAPI) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-windows-x64.zip` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-windows-x64.zip` |
-            | **macOS Universal** (Apple Silicon + Intel) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-macos-universal.zip` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-macos-universal.zip` |
+            | **macOS Universal** (Apple Silicon + Intel) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-macos-universal.dmg` / `.zip` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-macos-universal.zip` |
             | **Linux x86_64** (PipeWire/JACK + ALSA) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-linux-x86_64.tar.gz` | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-VST3-linux-x86_64.tar.gz` |
             | **Raspberry Pi 5 / Linux ARM64** | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-linux-arm64-rpi5.tar.gz` | *(included inside archive)* |
             | **Android** (arm64-v8a + x86_64, 16 KB aligned) | `CleanRoom-Guitar-Rig-${{ needs.meta.outputs.version }}-android.apk` | — |

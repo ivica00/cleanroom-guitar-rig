@@ -497,7 +497,9 @@ impl AtomicRigParams {
     #[inline]
     pub fn set_float_plain(&self, id: FloatParamId, plain: f32) {
         let spec = id.spec();
-        let clamped = plain.clamp(spec.min, spec.max);
+        // NaN survives `clamp()` and would otherwise poison downstream DSP state.
+        let finite = if plain.is_finite() { plain } else { spec.default };
+        let clamped = finite.clamp(spec.min, spec.max);
         let final_v = match spec.step {
             Some(s) if s > 0.0 => ((clamped / s).round() * s).clamp(spec.min, spec.max),
             _ => clamped,
@@ -725,6 +727,18 @@ mod tests {
             store.set_amp(amp);
             assert_eq!(store.get_amp(), amp);
             assert_eq!(AmpChoice::from_u8(amp.as_u8()), amp);
+        }
+    }
+
+    #[test]
+    fn test_non_finite_float_params_fall_back_to_default() {
+        let store = AtomicRigParams::default();
+        for id in FloatParamId::ALL {
+            let spec = id.spec();
+            for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                store.set_float_plain(id, value);
+                assert_eq!(store.get_float_plain(id), spec.default, "{id:?} with {value}");
+            }
         }
     }
 }
