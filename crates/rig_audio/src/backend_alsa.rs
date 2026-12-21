@@ -91,7 +91,7 @@ fn configure_pcm(
     let period = hwp
         .set_period_size_near(period_frames as alsa::pcm::Frames, ValueOr::Nearest)
         .map_err(|e| format!("set_period_size_near: {e}"))? as u32;
-    let _ = hwp.set_periods_near(2, ValueOr::Nearest);
+    let _ = hwp.set_periods(2, ValueOr::Nearest);
     pcm.hw_params(&hwp)
         .map_err(|e| format!("apply hw_params: {e}"))?;
 

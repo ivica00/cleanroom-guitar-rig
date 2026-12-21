@@ -171,12 +171,12 @@ impl ActiveJackStream {
         let c = async_client.as_client();
         let cap_ports = c.ports(
             None,
-            Some(jack::jack_sys::FLOAT_MONO_AUDIO),
+            Some("32 bit float mono audio"),
             jack::PortFlags::IS_OUTPUT | jack::PortFlags::IS_PHYSICAL,
         );
         let play_ports = c.ports(
             None,
-            Some(jack::jack_sys::FLOAT_MONO_AUDIO),
+            Some("32 bit float mono audio"),
             jack::PortFlags::IS_INPUT | jack::PortFlags::IS_PHYSICAL,
         );
 
