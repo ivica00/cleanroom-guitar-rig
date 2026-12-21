@@ -30,7 +30,7 @@ impl jack::NotificationHandler for JackNotifier {
         jack::Control::Continue
     }
 
-    fn shutdown(&mut self, _status: jack::ClientStatus, _reason: &str) {
+    unsafe fn shutdown(&mut self, _status: jack::ClientStatus, _reason: &str) {
         self.failed.store(true, Ordering::Relaxed);
     }
 }
