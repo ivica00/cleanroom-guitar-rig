@@ -1,0 +1,12 @@
+[workspace]
+members = [
+    "crates/dsp_core",
+    "crates/rig_plugin",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

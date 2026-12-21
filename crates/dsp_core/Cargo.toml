@@ -1,0 +1,11 @@
+[package]
+name = "dsp_core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+pulp = "0.21"
+realfft = "3.4"
+
+[dev-dependencies]
+assert_no_alloc = "1.1"
